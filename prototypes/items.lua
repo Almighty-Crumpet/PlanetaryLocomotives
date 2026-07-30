@@ -96,3 +96,18 @@ local gleba_tender_item = {
 
 -- Register both cleanly to the game data table
 data:extend({chassis_item, tender_item, vulcanus_loco_item, vulcanus_tender_item, fulgora_loco_item, fulgora_tender_item, gleba_loco_item, gleba_tender_item})
+-- 11. Hidden Script Token (Locks manual user input, unlocks LuaBurner calculations)
+local power_token = {
+  type = "item",
+  name = "power-charge-token",
+  icon = "__base__/graphics/icons/battery.png",
+  icon_size = 64,
+  -- FIX: Changed flags array to the modern explicit hidden boolean
+  hidden = true, 
+  subgroup = "intermediate-product",
+  fuel_category = "chemical",
+  fuel_value = "10MJ", 
+  stack_size = 1
+}
+
+data:extend({power_token})

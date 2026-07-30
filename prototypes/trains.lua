@@ -5,28 +5,24 @@
 local fulgora_loco = table.deepcopy(data.raw["locomotive"]["locomotive"])
 fulgora_loco.name = "fulgora-electric-locomotive"
 fulgora_loco.minable.result = "fulgora-electric-locomotive"
-fulgora_loco.color = {r = 0.0, g = 0.9, b = 1.0, a = 1.0} -- Radiant Cyan/Blue
--- Physics tweak for an electric vehicle: Very high acceleration, capped top speed
-fulgora_loco.weight = 2000
-fulgora_loco.max_speed = 0.4 
+fulgora_loco.color = {r = 0.0, g = 0.9, b = 1.0, a = 1.0}
 
+-- HARD-LOCKED CODE INJECTION: 
+fulgora_loco.burner = {
+  fuel_category = "chemical",
+  effectivity = 1.0,
+  fuel_inventory_size = 0, -- Set to 0! This removes the fuel slots from the UI completely!
+}
+
+-- Revert tender to standard cleanup framework cargo-wagon
 local fulgora_tender = table.deepcopy(data.raw["cargo-wagon"]["cargo-wagon"])
 fulgora_tender.name = "fulgora-battery-tender"
 fulgora_tender.minable.result = "fulgora-battery-tender"
 fulgora_tender.inventory_size = 0 
 fulgora_tender.color = {r = 0.2, g = 0.6, b = 0.8, a = 1.0}
 
--- Natively inject an electric power buffer directly into the wagon's base data tree.
--- This creates an invisible energy storage pool inside the wagon entity that scripts can read.
-fulgora_tender.energy_source = {
-  type = "electric",
-  buffer_capacity = "50MJ",
-  input_flow_limit = "5MW",
-  output_flow_limit = "0MW",
-  usage_priority = "secondary-input"
-}
-
 data:extend({fulgora_loco, fulgora_tender})
+
 
 -- ============================================================================
 -- 2. VULCANUS ROSTER

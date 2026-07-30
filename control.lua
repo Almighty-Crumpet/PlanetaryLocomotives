@@ -74,58 +74,71 @@ function trigger_disconnect_and_error(locomotive, index, direction)
     locomotive.disconnect_rolling_stock(defines.rail_direction.back)
 end
 
--- ============================================================================
--- 5. FULGORA TENDER LOGIC: STATION CHARGING & CONSUMPTION LOOP
--- ============================================================================
-
 script.on_nth_tick(60, function(event)
-    -- Safety check: Ensure the global game data managers are fully loaded
     if not game or not game.train_manager then return end
+    storage.tender_power = storage.tender_power or {}
     
-    -- Request all active trains from the 2.1 global manager via an empty filter
     for _, train in pairs(game.train_manager.get_trains({})) do
         if train.valid and train.manual_mode == false then
             
-            -- Fetch the locomotive array
             local front_locos = train.locomotives.front_movers
-            
-            -- FIX: Check the FORCE property on the LOCOMOTIVE instead of the train array
-            -- This bypasses the LuaTrain key error safely.
+            -- FIX: Check if the array exists and has at least 1 engine inside it, 
+            -- then safely index the first locomotive [1] to find its force.
             if front_locos and #front_locos > 0 and front_locos[1].force.name == "player" then
                 
-                local matches_electric = false
+                local is_electric = false
+                local active_engine = nil
                 for _, loco in pairs(front_locos) do
                     if loco.name == "fulgora-electric-locomotive" then
-                        matches_electric = true
+                        is_electric = true
+                        active_engine = loco
                         break
                     end
                 end
                 
-                if matches_electric then
-                    -- Scan the train carriages to check energy levels inside the battery tender
-                    local has_power = false
-                    
+                if is_electric and active_engine then
+                    -- Verify the presence of the Battery Tender
+                    local has_tender = false
                     for _, carriage in pairs(train.carriages) do
                         if carriage.name == "fulgora-battery-tender" then
-                            -- Check if the electric energy buffer property has charge remaining
-                            if carriage.energy and carriage.energy > 0 then
-                                has_power = true
-                                
-                                -- Simulate battery drain while traveling down the rail grid
-                                if train.speed ~= 0 then
-                                    -- Drains 50kJ per second while actively in motion
-                                    carriage.energy = math.max(0, carriage.energy - 50000) 
-                                end
-                                break
-                            end
+                            has_tender = true
+                            break
                         end
                     end
-
-                    -- ENERGY ENFORCEMENT: If the tender runs bone-dry, force your crawl mode!
-                    if not has_power then
-                        train.speed = math.min(train.speed, 0.05) -- Forces the engine to crawl
+                    
+                    if has_tender then
+                        local id = tostring(train.id)
+                        storage.tender_power[id] = storage.tender_power[id] or 0
+                        
+                        -- CHARGING ENGINE: Siphon electricity when parked next to any power lines
+                        if train.state == defines.train_state.arrive_station or train.state == defines.train_state.wait_station then
+                            local poles = active_engine.surface.find_entities_filtered{
+                                position = active_engine.position,
+                                radius = 8,
+                                type = "electric-pole"
+                            }
+                            if #poles > 0 then
+                                storage.tender_power[id] = math.min(50000000, storage.tender_power[id] + 10000000) -- Recharges 10MJ/sec
+                            end
+                        end
+                        
+                        -- PROPULSION LOOP
+                        if storage.tender_power[id] > 0 then
+                            -- Assign currently_burning to unlock the C++ burner calculations layer natively
+                            active_engine.burner.currently_burning = "power-charge-token"
+                            active_engine.burner.remaining_burning_fuel = 10000000 -- Maintain 10MJ buffer
+                            
+                            -- Drain virtual battery bank if the locomotive is actively cruising down tracks
+                            if train.speed ~= 0 then
+                                storage.tender_power[id] = math.max(0, storage.tender_power[id] - 500000) -- Consumes 500kJ per cycle
+                            end
+                        else
+                            -- Force custom crawl if battery data falls to 0
+                            active_engine.burner.currently_burning = nil
+                            train.speed = math.min(train.speed, 0.05)
+                        end
+                        
                     end
-
                 end
             end
         end
