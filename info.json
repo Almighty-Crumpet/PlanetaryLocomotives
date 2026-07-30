@@ -3,11 +3,11 @@
   "version": "1.0.0",
   "title": "Planetary Locomotive Overhaul",
   "author": "YourName",
-  "factorio_version": "2.0",
+  "factorio_version": "2.1",
   "description": "Adds planet-specific locomotives and interchangeable power tenders to completely change planetary logistics.",
   "dependencies": [
-    "base >= 2.0.0",
-    "space-age >= 2.0.0",
-    "mini-trains >= 1.0.0"
+    "base >= 2.1.0",
+    "space-age >= 2.1.0",
+    "Mini_Trains >= 2.1.0"
   ]
 }
