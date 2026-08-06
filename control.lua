@@ -50,15 +50,13 @@ local function try_charge_tender(tracking_data, surface)
     local train = tracking_data.train
     if not train or not train.valid then return end
 
-    -- Max capacity is 10. If it's already full, do nothing.
-    if tracking_data.charge >= 10 then return end
+    local MAX_TENDER_ENERGY = 500000000 -- 500 MJ Max Capacity
+    if tracking_data.charge >= MAX_TENDER_ENERGY then return end
 
-    -- POSITION FIX: Pull the physical coordinate from the lead carriage entity
     local lead_carriage = train.front_stock
     if not lead_carriage or not lead_carriage.valid then return end
     local train_position = lead_carriage.position
 
-    -- Find charging poles nearby using our safe entity coordinate position
     local chargers = surface.find_entities_filtered({
         name = "fulgora-charging-station",
         position = train_position,
@@ -66,49 +64,45 @@ local function try_charge_tender(tracking_data, surface)
     })
 
     for _, charger in pairs(chargers) do
-        if charger.energy >= CHARGE_COST then
-            charger.energy = charger.energy - CHARGE_COST
-            -- Increment the custom table charge by +1
-            tracking_data.charge = tracking_data.charge + 1
-            break -- Charge successful for this tick instance
+        -- Check how much energy the tender needs to reach 100% full
+        local energy_needed = MAX_TENDER_ENERGY - tracking_data.charge
+        -- We will transfer up to 50 MJ per tick, or whatever is needed to top it off
+        local transfer_amount = math.min(50000000, energy_needed)
+
+        if charger.energy >= transfer_amount then
+            charger.energy = charger.energy - transfer_amount
+            tracking_data.charge = tracking_data.charge + transfer_amount
+            break -- Successfully absorbed power for this tick
         end
     end
-
-    -- Resets the train's internal inactivity counter to 0 frames elapsed
-    --train.reset_activity_timer()
 end
 
 -- Refills a single locomotive from any attached battery tenders
 local function try_tender_refuel(loco, tracking_data)
     if not loco.valid or not loco.burner or not tracking_data then return end
 
-    local train = tracking_data.train
-    if not train or not train.valid then return end
+    -- Locomotive burner max capacity is 500 MJ
+    local MAX_LOCO_ENERGY = 500000000 
+    local current_loco_energy = loco.burner.remaining_burning_fuel
 
-    -- Count attached tender cars
-    local has_tender = false
-    for _, carriage in pairs(train.carriages) do
-        if carriage.name == "fulgora-battery-tender" then
-            has_tender = true
-            break
-        end
+    -- If the locomotive is already full, don't drain the tender
+    if current_loco_energy >= MAX_LOCO_ENERGY then return end
+    -- If the tender has no virtual energy stored, it can't help
+    if tracking_data.charge <= 0 then return end
+
+    -- Calculate exactly how many Joules the locomotive needs to hit 100%
+    local energy_needed = MAX_LOCO_ENERGY - current_loco_energy
+    -- Transfer either what the loco needs, or whatever total energy the tender has left
+    local transfer_amount = math.min(tracking_data.charge, energy_needed)
+
+    -- Force the engine to recognize our hidden item profile before injecting raw energy
+    if not loco.burner.currently_burning then
+        loco.burner.currently_burning = "fulgora-battery-charge"
     end
 
-    -- Feed the burner directly using our internal charge tracking
-    if loco.burner.remaining_burning_fuel < 50000000 then -- 50 MJ threshold
-        if tracking_data.charge > 0 then
-            -- Decrement our shared tracking charge value
-            tracking_data.charge = tracking_data.charge - 1
-            
-            -- FIX: Assign active item profile to satisfy the engine
-            if not loco.burner.currently_burning then
-                loco.burner.currently_burning = "fulgora-battery-charge"
-            end
-            
-            -- Inject fuel energy directly into the burner buffer
-            loco.burner.remaining_burning_fuel = 500000000 -- 500 MJ
-        end
-    end
+    -- Perform the virtual transfer
+    tracking_data.charge = tracking_data.charge - transfer_amount
+    loco.burner.remaining_burning_fuel = current_loco_energy + transfer_amount
 end
 
 -- 1. UTILITY: Check if a train contains our specific locomotive
@@ -216,14 +210,18 @@ script.on_nth_tick(120, function(event)
                     if opened_entity.train and opened_entity.train.id == id then
                         local panel = player.gui.relative["electric_tender_panel"]
                         if panel then
-                            local current_charge = tracking_data.charge or 0
-                            local max_charge = 10
-                            local pct = current_charge / max_charge
-                            
-                            if panel["tender_charge_bar"] then panel["tender_charge_bar"].value = pct end
-                            if panel["tender_charge_text"] then 
-                                panel["tender_charge_text"].caption = string.format("%d / %d (%d%%)", current_charge, max_charge, math.floor(pct * 100))
-                            end
+                          local current_charge = tracking_data.charge or 0
+                          local max_charge = 500000000 -- 500 MJ
+                          local progress_percentage = current_charge / max_charge
+
+                          -- CONVERSION FIX: Calculate the explicit MJ numbers so they aren't nil!
+                          local current_mj = math.floor(current_charge / 1000000)
+                          local max_mj = math.floor(max_charge / 1000000)
+
+                          if panel["tender_charge_bar"] then panel["tender_charge_bar"].value = progress_percentage end
+                          if panel["tender_charge_text"] then
+                              panel["tender_charge_text"].caption = string.format("%d MJ / %d MJ (%d%%)", current_mj, max_mj, math.floor(progress_percentage * 100))
+                          end
                         end
                     end
                 end
@@ -272,8 +270,12 @@ local function draw_tender_gui(player, train, tracking_data, opened_gui_type)
 
     -- Calculate current capacity metrics (Scale: 10 max charges = 100% capacity)
     local current_charge = tracking_data.charge or 0
-    local max_charge = 10
+    local max_charge = 500000000 -- 500 MJ
     local progress_percentage = current_charge / max_charge
+        
+    -- Update the text caption to display beautiful Megajoule readouts:
+    local current_mj = math.floor(current_charge / 1000000)
+    local max_mj = math.floor(max_charge / 1000000)
 
     -- Create a visual progress status gauge bar
     local progress_bar = frame.add{
@@ -289,7 +291,7 @@ local function draw_tender_gui(player, train, tracking_data, opened_gui_type)
     frame.add{
         type = "label",
         name = "tender_charge_text",
-        caption = string.format("%d / %d (%d%%)", current_charge, max_charge, math.floor(progress_percentage * 100))
+        caption = string.format("%d MJ / %d MJ (%d%%)", current_mj, max_mj, math.floor(progress_percentage * 100))
     }
 end
 
