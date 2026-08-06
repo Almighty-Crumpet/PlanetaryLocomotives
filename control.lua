@@ -44,22 +44,38 @@ local function try_charge_locomotive(loco, surface)
 end
 
 -- Refills the tender's internal charge from any attached charging stations
-local function try_charge_tender(train, tracking_data, surface)
-    if not train or not train.valid or not tracking_data then return end
+local function try_charge_tender(tracking_data, surface)
+    if not tracking_data then return end
+
+    local train = tracking_data.train
+    if not train or not train.valid then return end
 
     -- Max capacity is 10. If it's already full, do nothing.
     if tracking_data.charge >= 10 then return end
 
-    -- Verify if the train is sitting over your electric grid charger rails
-    -- (We reuse the exact same rail verification layout from your try_charge_locomotive function here)
-    -- Assuming your rail charging system validates a matching surface or global charger rail:
-    
-    -- Increment the custom table charge by +1 (or change to your preferred step size)
-    tracking_data.charge = tracking_data.charge + 1
+    -- POSITION FIX: Pull the physical coordinate from the lead carriage entity
+    local lead_carriage = train.front_stock
+    if not lead_carriage or not lead_carriage.valid then return end
+    local train_position = lead_carriage.position
 
-    -- CRITICAL FOR NO-ACTIVITY CONDITION: Tell the train engine script activity just happened!
-    -- This resets the inactivity counter back to 0 so the train stays docked while charging.
-    train.modify_activity_timer(defines.train_activity_type.script)
+    -- Find charging poles nearby using our safe entity coordinate position
+    local chargers = surface.find_entities_filtered({
+        name = "fulgora-charging-station",
+        position = train_position,
+        radius = SEARCH_RADIUS
+    })
+
+    for _, charger in pairs(chargers) do
+        if charger.energy >= CHARGE_COST then
+            charger.energy = charger.energy - CHARGE_COST
+            -- Increment the custom table charge by +1
+            tracking_data.charge = tracking_data.charge + 1
+            break -- Charge successful for this tick instance
+        end
+    end
+
+    -- Resets the train's internal inactivity counter to 0 frames elapsed
+    --train.reset_activity_timer()
 end
 
 -- Refills a single locomotive from any attached battery tenders
@@ -150,65 +166,69 @@ end)
 
 -- 5. EVENT: The Loop (Refuel + Prune)
 script.on_nth_tick(120, function(event)
-    -- FIXED: Iterate through 'storage'
     if not storage.electric_trains then return end
 
     for id, tracking_data in pairs(storage.electric_trains) do
         local train = tracking_data.train
 
         if train and train.valid then
-          if train.state == defines.train_state.on_the_path or train.state == defines.train_state.arrive_station then
-            for _, loco in pairs(train.locomotives.front_movers) do
-                if loco.name == "fulgora-electric-locomotive" then try_tender_refuel(loco, tracking_data) end
-            end
-            for _, loco in pairs(train.locomotives.back_movers) do
-                if loco.name == "fulgora-electric-locomotive" then try_tender_refuel(loco, tracking_data) end
+            -- 1. DRIVING STATE: Refuel from tender buffer
+            if train.state == defines.train_state.on_the_path or train.state == defines.train_state.arrive_station then
+                
+                for _, loco in pairs(train.locomotives.front_movers) do
+                    if loco.name == "fulgora-electric-locomotive" then try_tender_refuel(loco, tracking_data) end
+                end
+                for _, loco in pairs(train.locomotives.back_movers) do
+                    if loco.name == "fulgora-electric-locomotive" then try_tender_refuel(loco, tracking_data) end
+                end
+
+            -- 2. STATIONARY STATE: Recharge from grid poles
+            elseif train.state == defines.train_state.wait_station then
+                local surface = train.front_stock and train.front_stock.surface
+                if surface then
+                    for _, loco in pairs(train.locomotives.front_movers) do
+                        if loco.name == "fulgora-electric-locomotive" then try_charge_locomotive(loco, surface) end
+                    end
+                    for _, loco in pairs(train.locomotives.back_movers) do
+                        if loco.name == "fulgora-electric-locomotive" then try_charge_locomotive(loco, surface) end
+                    end
+
+                    -- Tender station charging
+                    local has_tender = false
+                    for _, carriage in pairs(train.carriages) do
+                        if carriage.name == "fulgora-battery-tender" then
+                            has_tender = true
+                            break
+                        end
+                    end
+                    if has_tender then
+                        try_charge_tender(tracking_data, surface)
+                    end
+                end
             end
 
-            -- Keep the open player UI tracking panels refreshed instantly on the current tick
+            -- 3. GLOBAL UI REFRESH (Pushed to base scope inside train validation loop)
+            -- This guarantees the custom bar ticks up/down visually regardless of train movement states
             for _, player in pairs(game.players) do
-                if player.opened_self and player.gui.relative["electric_tender_panel"] then
-                    if player.opened and player.opened.train and player.opened.train.id == id then
+                if player.opened and (player.opened_gui_type == defines.gui_type.entity) then
+                    local opened_entity = player.opened
+                    
+                    if opened_entity.train and opened_entity.train.id == id then
                         local panel = player.gui.relative["electric_tender_panel"]
-                        local current_charge = tracking_data.charge or 0
-                        local max_charge = 10
-                        local pct = current_charge / max_charge
-                        
-                        if panel["tender_charge_bar"] then panel["tender_charge_bar"].value = pct end
-                        if panel["tender_charge_text"] then 
-                            panel["tender_charge_text"].caption = string.format("%d / %d Charges (%d%%)", current_charge, max_charge, math.floor(pct * 100))
+                        if panel then
+                            local current_charge = tracking_data.charge or 0
+                            local max_charge = 10
+                            local pct = current_charge / max_charge
+                            
+                            if panel["tender_charge_bar"] then panel["tender_charge_bar"].value = pct end
+                            if panel["tender_charge_text"] then 
+                                panel["tender_charge_text"].caption = string.format("%d / %d (%d%%)", current_charge, max_charge, math.floor(pct * 100))
+                            end
                         end
                     end
                 end
             end
-          -- LOGIC: Train is stopped at station, try to charge from grid
-                      -- LOGIC: Train is stopped at station, try to charge everything from the grid
-          elseif train.state == defines.train_state.wait_station then
-            local surface = train.front_stock and train.front_stock.surface
-            if surface then
-                -- 1. Try to charge the locomotive virtual fuel gauge
-                for _, loco in pairs(train.locomotives.front_movers) do
-                    if loco.name == "fulgora-electric-locomotive" then try_charge_locomotive(loco, surface) end
-                end
-                for _, loco in pairs(train.locomotives.back_movers) do
-                    if loco.name == "fulgora-electric-locomotive" then try_charge_locomotive(loco, surface) end
-                end
 
-                -- 2. Try to charge the tender custom table buffer increments
-                -- If a tender is present, we scan and trigger the charging increment rules
-                local has_tender = false
-                for _, carriage in pairs(train.carriages) do
-                    if carriage.name == "fulgora-battery-tender" then
-                        has_tender = true
-                        break
-                    end
-                end
-
-                if has_tender then
-                    try_charge_tender(train, tracking_data, surface)
-                end
-            end
-          end
         else
             -- PRUNING: Train no longer exists
             storage.electric_trains[id] = nil
@@ -217,16 +237,16 @@ script.on_nth_tick(120, function(event)
 end)
 
 -- 6. CUSTOM INTERFACE: Battery Charge Gauge Rendering
-local function draw_tender_gui(player, train, tracking_data)
+local function draw_tender_gui(player, train, tracking_data, opened_gui_type)
     -- Remove any old instance of our custom interface frame first
     if player.gui.relative["electric_tender_panel"] then
         player.gui.relative["electric_tender_panel"].destroy()
     end
 
-    -- FIXED POSITIONING: Anchor to the left side so it sits neatly by the map preview
+    -- FIXED ANCHORING: Adapts dynamically to whichever layout window is currently open
     local anchor = {
-        gui = defines.relative_gui_type.train_gui,
-        position = defines.relative_gui_position.left
+        gui = opened_gui_type,
+        position = defines.relative_gui_position.left -- Locks it flush alongside the left side
     }
 
     -- Create the main outer styling container frame
@@ -236,14 +256,17 @@ local function draw_tender_gui(player, train, tracking_data)
         anchor = anchor,
         direction = "vertical"
     }
+    
+    -- STYLING FIX: Tweaks layout metrics so it aligns smoothly right over the left edge bounds
     frame.style.horizontal_align = "center"
-    frame.style.minimal_width = 240 -- Tailored width to suit a side-dock layout nicely
-    frame.style.padding = 8
+    frame.style.minimal_width = 180   -- Slightly narrower profile fits the left stack frame perfectly
+    frame.style.padding = 6
+    frame.style.top_padding = 12       -- Pushes the bar down slightly to align horizontally with the top area maps
 
     -- Add a clear text title label
     local label = frame.add{
         type = "label",
-        caption = "Tender Battery Charge"
+        caption = "Tender Battery"
     }
     label.style.font = "default-bold"
 
@@ -258,12 +281,11 @@ local function draw_tender_gui(player, train, tracking_data)
         name = "tender_charge_bar",
         value = progress_percentage
     }
-    -- Give it an electric neon color vibe (RGB formatting)
-    progress_bar.style.color = {r = 0.12, g = 0.73, b = 0.9}
+    progress_bar.style.color = {r = 0.12, g = 0.73, b = 0.9} -- Electric Neon Blue
     progress_bar.style.horizontally_stretchable = true
-    progress_bar.style.minimal_height = 16
+    progress_bar.style.minimal_height = 14
 
-    -- Add a numeric text counter under the gauge (e.g., "7 / 10 Charges")
+    -- Add a numeric text counter under the gauge (e.g., "7 / 10 (70%)")
     frame.add{
         type = "label",
         name = "tender_charge_text",
@@ -278,18 +300,21 @@ script.on_event(defines.events.on_gui_opened, function(event)
 
     local entity = event.entity
     local train = nil
+    local target_gui_type = nil
 
-    -- RE-CONFIGURED DETECTION: Grab train context if clicking a loco OR our custom tender car
+    -- DETECTION FIX: Maps the corresponding entity interface category code
     if entity.type == "locomotive" and entity.name == "fulgora-electric-locomotive" then
         train = entity.train
+        target_gui_type = defines.relative_gui_type.train_gui
     elseif entity.type == "cargo-wagon" and entity.name == "fulgora-battery-tender" then
         train = entity.train
+        target_gui_type = defines.relative_gui_type.cargo_wagon_gui
     end
 
-    if train and train.valid then
+    if train and train.valid and target_gui_type then
         local tracking_data = storage.electric_trains[train.id]
         if tracking_data then
-            draw_tender_gui(player, train, tracking_data)
+            draw_tender_gui(player, train, tracking_data, target_gui_type)
         end
     end
 end)
