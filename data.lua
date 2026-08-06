@@ -33,9 +33,10 @@ loco.energy_source = {
   type = "burner",
   fuel_categories = {"fulgora-electric"},
   effectivity = 1,
-  fuel_inventory_size = 1, -- Holds exactly 1 active charge at a time
+  fuel_inventory_size = 0, -- Holds exactly 1 active charge at a time
   smoke = {} -- Clean energy, no exhaust smoke
 }
+loco.inoperable = true
 -- Add locomotive item
 local loco_item = {
   type = "item-with-entity-data", -- Factorio 2.0 uses this for vehicles to save fuel/grid data
@@ -65,7 +66,14 @@ local tender = table.deepcopy(data.raw["cargo-wagon"]["cargo-wagon"])
 tender.name = "fulgora-battery-tender"
 tender.minable.result = "fulgora-battery-tender"
 tender.color = {r = 0.1, g = 0.6, b = 0.9, a = 1.0}
-tender.inventory_size = 10 -- Holds up to 10 spare charges (5 Gigajoules total)
+tender.inventory_size = 0
+tender.flags = tender.flags or {}
+table.insert(tender.flags, "no-automated-item-removal")
+table.insert(tender.flags, "no-automated-item-insertion")
+-- This locks the inventory interaction entirely:
+tender.interactable_by_robots = false
+tender.inoperable = true
+
 
 local tender_item = {
   type = "item-with-entity-data", -- Factorio 2.0 vehicle standard
