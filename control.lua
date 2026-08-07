@@ -201,8 +201,7 @@ script.on_nth_tick(120, function(event)
                 end
             end
 
-            -- 3. GLOBAL UI REFRESH (Pushed to base scope inside train validation loop)
-            -- This guarantees the custom bar ticks up/down visually regardless of train movement states
+            -- 3. GLOBAL UI REFRESH
             for _, player in pairs(game.players) do
                 if player.opened and (player.opened_gui_type == defines.gui_type.entity) then
                     local opened_entity = player.opened
@@ -210,23 +209,25 @@ script.on_nth_tick(120, function(event)
                     if opened_entity.train and opened_entity.train.id == id then
                         local panel = player.gui.relative["electric_tender_panel"]
                         if panel then
-                          local current_charge = tracking_data.charge or 0
-                          local max_charge = 500000000 -- 500 MJ
-                          local progress_percentage = current_charge / max_charge
+                            -- A. Refresh Locomotive Elements
+                            local loco = train.locomotives.front_movers[1] or train.locomotives.back_movers[1]
+                            if loco and loco.valid and loco.burner and panel["loco_charge_bar"] then
+                                local c_loco = loco.burner.remaining_burning_fuel
+                                panel["loco_charge_bar"].value = c_loco / 500000000
+                                panel["loco_charge_text"].caption = string.format("%d MJ / 500 MJ", math.floor(c_loco / 1000000))
+                            end
 
-                          -- CONVERSION FIX: Calculate the explicit MJ numbers so they aren't nil!
-                          local current_mj = math.floor(current_charge / 1000000)
-                          local max_mj = math.floor(max_charge / 1000000)
-
-                          if panel["tender_charge_bar"] then panel["tender_charge_bar"].value = progress_percentage end
-                          if panel["tender_charge_text"] then
-                              panel["tender_charge_text"].caption = string.format("%d MJ / %d MJ (%d%%)", current_mj, max_mj, math.floor(progress_percentage * 100))
-                          end
+                            -- B. Refresh Tender Elements (If Rendered)
+                            if panel["tender_charge_bar"] and panel["tender_charge_text"] then
+                                local c_tender = tracking_data.charge or 0
+                                local pct_tender = c_tender / 500000000
+                                panel["tender_charge_bar"].value = pct_tender
+                                panel["tender_charge_text"].caption = string.format("%d MJ / 500 MJ (%d%%)", math.floor(c_tender / 1000000), math.floor(pct_tender * 100))
+                            end
                         end
                     end
                 end
             end
-
         else
             -- PRUNING: Train no longer exists
             storage.electric_trains[id] = nil
@@ -236,83 +237,110 @@ end)
 
 -- 6. CUSTOM INTERFACE: Battery Charge Gauge Rendering
 local function draw_tender_gui(player, train, tracking_data, opened_gui_type)
-    -- Remove any old instance of our custom interface frame first
+    -- Clean up any legacy layouts first
     if player.gui.relative["electric_tender_panel"] then
         player.gui.relative["electric_tender_panel"].destroy()
     end
 
-    -- FIXED ANCHORING: Adapts dynamically to whichever layout window is currently open
+    -- ALIGNMENT FIX: Targets the relative layout to snap right into the left section
     local anchor = {
-        gui = opened_gui_type,
-        position = defines.relative_gui_position.left -- Locks it flush alongside the left side
+        gui = defines.relative_gui_type.train_gui,
+        position = defines.relative_gui_position.left
     }
 
-    -- Create the main outer styling container frame
     local frame = player.gui.relative.add{
         type = "frame",
         name = "electric_tender_panel",
         anchor = anchor,
         direction = "vertical"
     }
-    
-    -- STYLING FIX: Tweaks layout metrics so it aligns smoothly right over the left edge bounds
-    frame.style.horizontal_align = "center"
-    frame.style.minimal_width = 180   -- Slightly narrower profile fits the left stack frame perfectly
+    -- Adjust parameters to shift neatly adjacent to the map element coordinates
+    frame.style.horizontal_align = "left"
+    frame.style.minimal_width = 200
     frame.style.padding = 6
-    frame.style.top_padding = 12       -- Pushes the bar down slightly to align horizontally with the top area maps
 
-    -- Add a clear text title label
-    local label = frame.add{
-        type = "label",
-        caption = "Tender Battery"
-    }
-    label.style.font = "default-bold"
+    -- SECTION A: LOCOMOTIVE METERS (Always Displays)
+    local loco_title = frame.add{type = "label", caption = "Locomotive Core"}
+    loco_title.style.font = "default-bold"
 
-    -- Calculate current capacity metrics (Scale: 10 max charges = 100% capacity)
-    local current_charge = tracking_data.charge or 0
-    local max_charge = 500000000 -- 500 MJ
-    local progress_percentage = current_charge / max_charge
-        
-    -- Update the text caption to display beautiful Megajoule readouts:
-    local current_mj = math.floor(current_charge / 1000000)
-    local max_mj = math.floor(max_charge / 1000000)
+    -- Fetch the lead vehicle entity to read its raw burner energy pools
+    local loco = train.locomotives.front_movers[1] or train.locomotives.back_movers[1]
+    local current_loco = (loco and loco.valid and loco.burner) and loco.burner.remaining_burning_fuel or 0
+    local max_loco = 500000000 -- 500 MJ
+    local pct_loco = current_loco / max_loco
 
-    -- Create a visual progress status gauge bar
-    local progress_bar = frame.add{
-        type = "progressbar",
-        name = "tender_charge_bar",
-        value = progress_percentage
-    }
-    progress_bar.style.color = {r = 0.12, g = 0.73, b = 0.9} -- Electric Neon Blue
-    progress_bar.style.horizontally_stretchable = true
-    progress_bar.style.minimal_height = 14
+    local bar_loco = frame.add{type = "progressbar", name = "loco_charge_bar", value = pct_loco}
+    bar_loco.style.color = {r = 0.9, g = 0.6, b = 0.1} -- Vivid Orange hue
+    bar_loco.style.horizontally_stretchable = true
+    bar_loco.style.minimal_height = 12
 
-    -- Add a numeric text counter under the gauge (e.g., "7 / 10 (70%)")
     frame.add{
         type = "label",
-        name = "tender_charge_text",
-        caption = string.format("%d MJ / %d MJ (%d%%)", current_mj, max_mj, math.floor(progress_percentage * 100))
+        name = "loco_charge_text",
+        caption = string.format("%d MJ / %d MJ", math.floor(current_loco / 1000000), math.floor(max_loco / 1000000))
     }
+
+    -- SECTION B: TENDER METERS (Dynamic Validation)
+    local has_tender = false
+    for _, carriage in pairs(train.carriages) do
+        if carriage.name == "fulgora-battery-tender" then
+            has_tender = true
+            break
+        end
+    end
+
+    -- Only construct the tender container UI elements if a physical wagon layout exists
+    if has_tender then
+        frame.add{type = "line", direction = "horizontal"}.style.top_margin = 6
+
+        local tender_title = frame.add{type = "label", caption = "Tender Auxiliary"}
+        tender_title.style.font = "default-bold"
+
+        local current_tender = tracking_data.charge or 0
+        local max_tender = 500000000 -- 500 MJ
+        local pct_tender = current_tender / max_tender
+
+        local bar_tender = frame.add{type = "progressbar", name = "tender_charge_bar", value = pct_tender}
+        bar_tender.style.color = {r = 0.12, g = 0.73, b = 0.9} -- Electric Blue
+        bar_tender.style.horizontally_stretchable = true
+        bar_tender.style.minimal_height = 12
+
+        frame.add{
+            type = "label",
+            name = "tender_charge_text",
+            caption = string.format("%d MJ / %d MJ (%d%%)", math.floor(current_tender / 1000000), math.floor(max_tender / 1000000), 
+                math.floor(pct_tender * 100))
+        }
+    end
 end
 
 -- Hook into Factorio's interface opening event loop
 script.on_event(defines.events.on_gui_opened, function(event)
     local player = game.get_player(event.player_index)
-    if not player or not event.entity then return end
+    if not player then return end
 
-    local entity = event.entity
+    -- Factorio 2.0 provides the opened target via player.opened
+    local opened_target = player.opened
+    if not opened_target or not opened_target.valid then return end
+
     local train = nil
     local target_gui_type = nil
 
-    -- DETECTION FIX: Maps the corresponding entity interface category code
-    if entity.type == "locomotive" and entity.name == "fulgora-electric-locomotive" then
-        train = entity.train
-        target_gui_type = defines.relative_gui_type.train_gui
-    elseif entity.type == "cargo-wagon" and entity.name == "fulgora-battery-tender" then
-        train = entity.train
-        target_gui_type = defines.relative_gui_type.cargo_wagon_gui
+    -- Use event.gui_type to reliably capture when a GUI window initializes
+    if event.gui_type == defines.relative_gui_type.train_gui then
+        if opened_target.type == "train" or opened_target.type == "locomotive" then
+            -- Handle both locomotive selections or full schedule window layouts
+            train = opened_target.train or opened_target.entity.train
+            target_gui_type = defines.relative_gui_type.train_gui
+        end
+    elseif event.gui_type == defines.relative_gui_type.cargo_wagon_gui then
+        if opened_target.type == "cargo-wagon" and opened_target.name == "fulgora-battery-tender" then
+            train = opened_target.train
+            target_gui_type = defines.relative_gui_type.cargo_wagon_gui
+        end
     end
 
+    -- Run the creation code block precisely synchronized on this specific tick
     if train and train.valid and target_gui_type then
         local tracking_data = storage.electric_trains[train.id]
         if tracking_data then
