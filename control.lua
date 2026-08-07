@@ -235,42 +235,68 @@ script.on_nth_tick(120, function(event)
     end
 end)
 
--- 6. CUSTOM INTERFACE: Battery Charge Gauge Rendering
-local function draw_tender_gui(player, train, tracking_data, opened_gui_type)
-    -- Clean up any legacy layouts first
-    if player.gui.relative["electric_tender_panel"] then
-        player.gui.relative["electric_tender_panel"].destroy()
+-- ============================================================================
+-- 6. CUSTOM INTERFACE: Battery Charge Gauge Rendering (Moveable Windows Style)
+-- ============================================================================
+local function draw_tender_gui(player, train, tracking_data)
+    -- Clean up any existing panels cleanly first
+    if player.gui.screen["electric_tender_panel"] then
+        player.gui.screen["electric_tender_panel"].destroy()
     end
 
-    -- ALIGNMENT FIX: Targets the relative layout to snap right into the left section
-    local anchor = {
-        gui = defines.relative_gui_type.train_gui,
-        position = defines.relative_gui_position.left
-    }
-
-    local frame = player.gui.relative.add{
+    -- Construct the main frame under player.gui.screen to allow free movement
+    local frame = player.gui.screen.add{
         type = "frame",
         name = "electric_tender_panel",
-        anchor = anchor,
         direction = "vertical"
     }
-    -- Adjust parameters to shift neatly adjacent to the map element coordinates
-    frame.style.horizontal_align = "left"
-    frame.style.minimal_width = 200
-    frame.style.padding = 6
 
-    -- SECTION A: LOCOMOTIVE METERS (Always Displays)
-    local loco_title = frame.add{type = "label", caption = "Locomotive Core"}
-    loco_title.style.font = "default-bold"
+    -- Auto-center it on the very first open, but let users drag it away later
+    frame.auto_center = true
 
-    -- Fetch the lead vehicle entity to read its raw burner energy pools
+    -- CRITICAL STEP FOR DRAGGING: Build a titlebar flow that acts as the handle
+    local titlebar = frame.add{type = "flow", name = "titlebar", direction = "horizontal"}
+    titlebar.style.horizontal_spacing = 8
+    titlebar.style.vertical_align = "center"
+
+    -- Title text
+    local title_label = titlebar.add{
+        type = "label", 
+        caption = "Locomotive Battery Monitor", 
+        style = "frame_title"
+    }
+    title_label.ignored_by_interaction = true -- Let click-drags pass through to the flow
+
+    -- Add a drag handler widget spacer to make the whole top bar draggable
+    local drag_handle = titlebar.add{type = "empty-widget", style = "draggable_space_header"}
+    drag_handle.style.horizontally_stretchable = true
+    drag_handle.style.vertically_stretchable = true
+    drag_handle.style.height = 24
+
+    -- Link the entire outer frame to this draggable header section
+    drag_handle.drag_target = frame
+
+    -- Add a close button to the top-right corner of the window
+    local close_btn = titlebar.add{
+        type = "sprite-button",
+        name = "electric_tender_close_button",
+        style = "frame_action_button",
+        sprite = "utility/close"
+    }
+
+    -- ----------------========================================================
+    -- SECTION A: LOCOMOTIVE METERS
+    -- ----------------========================================================
     local loco = train.locomotives.front_movers[1] or train.locomotives.back_movers[1]
     local current_loco = (loco and loco.valid and loco.burner) and loco.burner.remaining_burning_fuel or 0
-    local max_loco = 500000000 -- 500 MJ
+    local max_loco = 500000000 -- 500 MJ Example Capacity
     local pct_loco = current_loco / max_loco
 
+    local loco_title = frame.add{type = "label", caption = "Locomotive Core"}
+    loco_title.style.font = "default-bold"
+    
     local bar_loco = frame.add{type = "progressbar", name = "loco_charge_bar", value = pct_loco}
-    bar_loco.style.color = {r = 0.9, g = 0.6, b = 0.1} -- Vivid Orange hue
+    bar_loco.style.color = {r = 0.9, g = 0.4, b = 0.1} -- Vivid Orange hue
     bar_loco.style.horizontally_stretchable = true
     bar_loco.style.minimal_height = 12
 
@@ -280,7 +306,9 @@ local function draw_tender_gui(player, train, tracking_data, opened_gui_type)
         caption = string.format("%d MJ / %d MJ", math.floor(current_loco / 1000000), math.floor(max_loco / 1000000))
     }
 
-    -- SECTION B: TENDER METERS (Dynamic Validation)
+    -- ----------------========================================================
+    -- SECTION B: TENDER METERS (Dynamic Wagon Validation)
+    -- ----------------========================================================
     local has_tender = false
     for _, carriage in pairs(train.carriages) do
         if carriage.name == "fulgora-battery-tender" then
@@ -289,9 +317,8 @@ local function draw_tender_gui(player, train, tracking_data, opened_gui_type)
         end
     end
 
-    -- Only construct the tender container UI elements if a physical wagon layout exists
     if has_tender then
-        frame.add{type = "line", direction = "horizontal"}.style.top_margin = 6
+        frame.add{type = "line", direction = "horizontal"}.style.top_margin = 8
 
         local tender_title = frame.add{type = "label", caption = "Tender Auxiliary"}
         tender_title.style.font = "default-bold"
@@ -308,43 +335,73 @@ local function draw_tender_gui(player, train, tracking_data, opened_gui_type)
         frame.add{
             type = "label",
             name = "tender_charge_text",
-            caption = string.format("%d MJ / %d MJ (%d%%)", math.floor(current_tender / 1000000), math.floor(max_tender / 1000000), 
-                math.floor(pct_tender * 100))
+            caption = string.format("%d MJ / %d MJ (%d%%)", math.floor(current_tender / 1000000), math.floor(max_tender / 1000000), math.floor(pct_tender * 100))
         }
     end
 end
 
--- Hook into Factorio's interface opening event loop
-script.on_event(defines.events.on_gui_opened, function(event)
-    local player = game.get_player(event.player_index)
-    if not player then return end
+-- ============================================================================
+-- LIFECYCLE EVENT HANDLERS (Ensures instantaneous updates when switching views)
+-- ============================================================================
 
-    -- Factorio 2.0 provides the opened target via player.opened
-    local opened_target = player.opened
-    if not opened_target or not opened_target.valid then return end
+-- Unified function to scan what entity the player is actively looking at
+local function check_and_update_gui(player)
+    local target = player.opened or player.selected
+    
+    -- If nothing is open, check if they are looking through Remote View selection instead
+    if not target and player.controller_type == defines.controllers.remote then
+        target = player.selected
+    end
 
-    local train = nil
-    local target_gui_type = nil
-
-    -- Use event.gui_type to reliably capture when a GUI window initializes
-    if event.gui_type == defines.relative_gui_type.train_gui then
-        if opened_target.type == "train" or opened_target.type == "locomotive" then
-            -- Handle both locomotive selections or full schedule window layouts
-            train = opened_target.train or opened_target.entity.train
-            target_gui_type = defines.relative_gui_type.train_gui
+    if not target or not target.valid then
+        -- If they closed out of everything, destroy the panel completely
+        if player.gui.screen["electric_tender_panel"] then
+            player.gui.screen["electric_tender_panel"].destroy()
         end
-    elseif event.gui_type == defines.relative_gui_type.cargo_wagon_gui then
-        if opened_target.type == "cargo-wagon" and opened_target.name == "fulgora-battery-tender" then
-            train = opened_target.train
-            target_gui_type = defines.relative_gui_type.cargo_wagon_gui
+        return
+    end
+
+    -- Dig down to resolve the train reference object
+    local train = nil
+    if target.type == "locomotive" or target.type == "cargo-wagon" then
+        train = target.train
+    elseif target.type == "train" then
+        train = target
+    end
+
+    if train and train.valid then
+        local tracking_data = storage.electric_trains[train.id]
+        if tracking_data then
+            -- Re-draw instantly with the fresh target variables
+            draw_tender_gui(player, train, tracking_data)
+            return
         end
     end
 
-    -- Run the creation code block precisely synchronized on this specific tick
-    if train and train.valid and target_gui_type then
-        local tracking_data = storage.electric_trains[train.id]
-        if tracking_data then
-            draw_tender_gui(player, train, tracking_data, target_gui_type)
+    -- If the current selected thing isn't an electric train, clear the old panel
+    if player.gui.screen["electric_tender_panel"] then
+        player.gui.screen["electric_tender_panel"].destroy()
+    end
+end
+
+-- Hook 1: Standard GUI opened trigger
+script.on_event(defines.events.on_gui_opened, function(event)
+    local player = game.get_player(event.player_index)
+    if player then check_and_update_gui(player) end
+end)
+
+-- Hook 2: Capture when a player clicks a new locomotive directly inside Remote View map mode
+script.on_event(defines.events.on_selected_entity_changed, function(event)
+    local player = game.get_player(event.player_index)
+    if player then check_and_update_gui(player) end
+end)
+
+-- Hook 3: Close button handler routine
+script.on_event(defines.events.on_gui_click, function(event)
+    if event.element.name == "electric_tender_close_button" then
+        local player = game.get_player(event.player_index)
+        if player and player.gui.screen["electric_tender_panel"] then
+            player.gui.screen["electric_tender_panel"].destroy()
         end
     end
 end)
