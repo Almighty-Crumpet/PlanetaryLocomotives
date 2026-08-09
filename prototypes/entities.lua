@@ -8,9 +8,20 @@ loco.energy_source = {
   fuel_categories = {"fulgora-electric"},
   effectivity = 1,
   fuel_inventory_size = 0, -- Holds exactly 1 active charge at a time
-  smoke = {} -- Clean energy, no exhaust smoke
+  smoke = {}, -- Clean energy, no exhaust smoke
+  burnt_patch_lifetime = 360000 -- An hours worth of backup fuel to avoid trains getting stranded
 }
 loco.inoperable = true
+loco.pictures = {
+  rotated = {
+    filename = "__PlanetaryLocomotives__/graphics/locomotive/0.png",
+    width = 256,
+    height = 256,
+    direction_count = 64,
+    line_length = 8,
+    scale = 1
+  }
+}
 
 -- 4. The Battery Tender (Cargo Wagon restricted to battery items)
 local tender = table.deepcopy(data.raw["cargo-wagon"]["cargo-wagon"])

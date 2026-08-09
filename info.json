@@ -1,10 +1,10 @@
 {
-  "name": "PlanetaryLocomotives",
+  "name": "FulgoraLocomotives",
   "version": "1.0.1",
-  "title": "Planetary Locomotive Overhaul",
+  "title": "Electric Locomotive for Fulgora",
   "author": "AlmightyCrumpet",
   "factorio_version": "2.0",
-  "description": "Integrates planetary locomotives and interchange power systems leveraging modern framework APIs.",
+  "description": "Integrates an Electric train and power tender that will be utilized on the planet Fulgora.",
   "dependencies": [
     "base >= 2.0.0",
     "space-age >= 2.0.0"

@@ -9,3 +9,8 @@ data:extend({
     name = "fulgora-electric"
   }
 })
+-- data.lua or data-updates.lua
+data.raw["locomotive"]["fulgora-electric-locomotive"].localised_description = {"", 
+    {"entity-description.fulgora-electric-locomotive"}, "\n",
+    "[color=orange]__1__[/color]"
+}
